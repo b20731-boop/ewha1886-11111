@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>배나무숲</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+
+    <script>
+        // 파이어베이스 설정
+        const firebaseConfig = {
+            apiKey: "AIzaSyCuIZcHnk_D7N2uNt4PeBkszdATVf4phYk",
+            authDomain: "project-3790660022262076624.firebaseapp.com",
+            projectId: "project-3790660022262076624"
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+
+        // 구글 클라이언트 ID
+        const GOOGLE_CLIENT_ID = "340373669026-4v75v3mt6i2f8aihq7o0qecfurp081n1.apps.googleusercontent.com";
+
+        let currentUser = null;
+        let userRole = null; 
+        let selectedGrade = null;
+        let selectedSubject = null;
+        let currentTab = 'board'; 
+        let unsubscribe = null; 
+
+        const subjectsData = {
+            1: ["국어", "공통수학", "통합과학", "통합사회", "영어", "한국사", "체육", "음악", "미술", "종교", "과학탐구실험"],
+            2: ["문학", "영어", "대수", "확률과 통계", "물리", "화학", "생명", "지구", "세계시민과 지리", "사회 문화", "생활과 윤리", "세계사", "프로그래밍", "일본어", "프랑스어", "독일어", "중국어", "종교", "스포츠 문화", "음악 연주와 창작", "미술 창작"],
+            3: ["화법과 작문", "언어와 매체", "심화 국어", "영어 독해와 작문", "심화 영어 독해", "동아시아사", "여행지리", "사회문제 탐구", "고전과 윤리", "현대사회와 윤리", "물리학 II", "화학 II", "생명과학 II", "지구과학 II", "생활과 과학", "운동과 건강", "체육 전공 실기 기초", "체육과 진로 탐구", "음악 감상과 비평", "드로잉", "미술 전공 실기", "독일어", "일본어II", "프랑스어II", "독일어 독해와 작문II", "세계지리", "뉴스와 미디어"]
+        };
+
+        function showScreen(screenId) {
+            document.querySelectorAll('.screen').forEach(el => el.classList.add('hidden'));
+            document.getElementById(screenId).classList.remove('hidden');
+        }
+
+        // 🌟 클릭 즉시 구글 창을 호출하는 핵심 함수 (이벤트 바인딩 완전 해결)
+        function selectRole(role) {
+            userRole = role;
+            
+            try {
+                const client = google.accounts.oauth2.initTokenClient({
+                    client_id: GOOGLE_CLIENT_ID,
+                    scope: 'https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email',
+                    callback: (tokenResponse) => {
+                        if (tokenResponse && tokenResponse.access_token) {
+                            fetch(`https://www.googleapis.com/oauth2/v3/userinfo?access_token=${tokenResponse.access_token}`)
+                                .then(res => res.json())
+                                .then(userInfo => {
+                                    handleGoogleUser(userInfo);
+                                });
+                        }
+                    },
+                    error_callback: (err) => {
+                        alert("구글 로그인 라이브러리 실행 오류");
+                    }
+                });
+                
+                // 구글 실제 팝업창 열기 강제 지시
+                client.requestAccessToken({ prompt: 'select_account' });
+            } catch (e) {
+                alert("구글 인증 시스템 초기화 중입니다. 1~2초 뒤 다시 클릭해 주세요!");
+            }
+        }
+
+        function handleGoogleUser(userInfo) {
+            const email = userInfo.email;
+
+            if (userRole === 'student') {
+                if (!email.endsWith('@ewha.hs.kr')) {
+                    alert("접근 제한: 학생은 반드시 @ewha.hs.kr 학교 계정만 가능합니다.");
+                    return;
+                }
+            } else if (userRole === 'teacher') {
+                if (!email.endsWith('@sen.go.kr') && !email.endsWith('@ewha.hs.kr')) {
+                    alert("접근 제한: 교직원은 @sen.go.kr 또는 @ewha.hs.kr 계정만 가능합니다.");
+                    return;
+                }
+                const customName = prompt("사용하실 성함을 입력해주세요:");
+                userInfo.customDisplayName = customName ? customName : userInfo.name;
+            }
+
+            currentUser = {
+                uid: userInfo.sub,
+                displayName: userInfo.name,
+                customDisplayName: userInfo.customDisplayName || userInfo.name,
+                email: email
+            };
+
+            showScreen('gradeScreen');
+        }
+
+        function selectGrade(grade) {
+            selectedGrade = grade;
+            const subjectContainer = document.getElementById('subjectList');
+            subjectContainer.innerHTML = '';
+            
+            subjectsData[grade].forEach(subj => {
+                const btn = document.createElement('button');
+                btn.className = "w-full p-4 bg-white border rounded-xl shadow-sm text-left hover:bg-emerald-50 font-medium transition";
+                btn.innerText = subj;
+                btn.onclick = () => selectSubject(subj);
+                subjectContainer.appendChild(btn);
+            });
+            showScreen('subjectScreen');
+        }
+
+        function selectSubject(subject) {
+            selectedSubject = subject;
+            document.getElementById('currentSubjectTitle').innerText = `${selectedGrade}학년 > ${selectedSubject}`;
+            showScreen('mainScreen');
+            switchTab('board');
+        }
+
+        function goBack(toScreen) {
+            showScreen(toScreen);
+        }
+
+        function switchTab(tab) {
+            currentTab = tab;
+            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('border-emerald-600', 'text-emerald-600'));
+            document.getElementById(`tab-${tab}`).classList.add('border-emerald-600', 'text-emerald-600');
+            
+            if(userRole === 'student') {
+                document.getElementById('tab-my').innerText = "나의 질문";
+            } else {
+                document.getElementById('tab-my').innerText = "나의 답변";
+            }
+
+            const writeBtn = document.getElementById('floatingWriteBtn');
+            if (userRole === 'student' && tab === 'board') {
+                writeBtn.classList.remove('hidden');
+                writeBtn.innerText = "+ 질문하기";
+            } else if (userRole === 'teacher' && tab === 'notice') {
+                writeBtn.classList.remove('hidden');
+                writeBtn.innerText = "+ 공지 작성";
+            } else {
+                writeBtn.classList.add('hidden');
+            }
+
+            loadPosts();
+        }
+
+        // 🌟 수정 범위: 질문 및 답변 실시간 동기화 뻑나는 현상 원천 해결 (다른 구조 절대 유지)
+        function loadPosts() {
+            if(unsubscribe) unsubscribe();
+            const listContainer = document.getElementById('postList');
+            listContainer.innerHTML = '<p class="text-center text-gray-400 py-8 text-sm">로딩 중...</p>';
+
+            // 복잡한 복합 인덱스 요구 쿼리를 걷어내고 안전하게 과목과 학년 조건만 실시간 구독합니다.
+            let postsRef = db.collection("posts")
+                            .where("grade", "==", selectedGrade)
+                            .where("subject", "==", selectedSubject);
+
+            unsubscribe = postsRef.onSnapshot((snapshot) => {
+                let tempArray = [];
+                snapshot.forEach((docSnap) => {
+                    tempArray.push({ id: docSnap.id, ...docSnap.data() });
+                });
+
+                // 자바스크립트 메모리 단에서 작성 순서 오름차순(asc)으로 완벽하게 정렬 연동
+                tempArray.sort((a, b) => a.createdAt - b.createdAt);
+
+                listContainer.innerHTML = '';
+                
+                // 선택한 탭에 맞게 정확하게 데이터 격리 필터링
+                let filteredPosts = tempArray.filter(post => {
+                    if (currentTab === 'board') return post.type === 'question';
+                    if (currentTab === 'notice') return post.type === 'notice';
+                    if (currentTab === 'my') {
+                        if (userRole === 'student') return post.type === 'question' && post.uid === currentUser.uid;
+                        if (userRole === 'teacher') return post.type === 'question' && post.repliedBy === currentUser.uid;
+                    }
+                    return false;
+                });
+
+                if(filteredPosts.length === 0) {
+                    listContainer.innerHTML = '<p class="text-center text-gray-400 py-12 text-sm">등록된 글이 없습니다.</p>';
+                    return;
+                }
+
+                filteredPosts.forEach((post) => {
+                    const postId = post.id;
+                    
+                    let authorDisplay = "익명";
+                    if (post.type === 'notice') authorDisplay = post.authorName;
+                    else if (userRole === 'teacher') authorDisplay = post.authorName;
+
+                    const card = document.createElement('div');
+                    card.className = "p-4 bg-white border rounded-xl shadow-sm space-y-3 text-left mb-3";
+                    
+                    let statusBadge = post.type === 'question' ? 
+                        (post.isReplied ? '<span class="text-xs bg-green-100 text-green-800 px-2 py-1 rounded font-medium">답변 완료</span>' : '<span class="text-xs bg-amber-100 text-amber-800 px-2 py-1 rounded font-medium">답변 대기</span>')
+                        : '<span class="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded font-medium">공지사항</span>';
+
+                    card.innerHTML = `
+                        <div class="flex justify-between items-start">
+                            <h4 class="font-bold text-base text-gray-800">${post.title}</h4>
+                            ${statusBadge}
+                        </div>
+                        <p class="text-gray-600 text-sm whitespace-pre-wrap">${post.content}</p>
+                        ${post.imageUrl ? `<img src="${post.imageUrl}" class="max-h-52 rounded-lg object-cover border w-full" />` : ''}
+                        <div class="text-xs text-gray-400 flex justify-between pt-2 border-t">
+                            <span>작성자: ${authorDisplay}</span>
+                        </div>
+                        <div id="interaction-box-${postId}" class="bg-gray-50 p-3 rounded-lg space-y-2 mt-2"></div>
+                    `;
+
+                    buildInteractionSystem(card, postId, post);
+                    listContainer.appendChild(card);
+                });
+            }, (error) => {
+                console.error("실시간 동기화 에러: ", error);
+                listContainer.innerHTML = '<p class="text-center text-red-500 py-8 text-sm">네트워크 동기화 오류 발생</p>';
+            });
+        }
+
+        function buildInteractionSystem(card, postId, post) {
+            const interactArea = card.querySelector(`#interaction-box-${postId}`);
+            
+            if(post.reply) {
+                const replyDiv = document.createElement('div');
+                replyDiv.className = "p-2 bg-emerald-50 border border-emerald-100 rounded text-xs text-gray-700";
+                replyDiv.innerHTML = `<strong>💡 선생님 답변:</strong> ${post.reply}`;
+                interactArea.appendChild(replyDiv);
+            }
+
+            if(post.comments && post.comments.length > 0) {
+                post.comments.forEach(cmt => {
+                    const cmtDiv = document.createElement('div');
+                    cmtDiv.className = "text-xs text-gray-600 border-b pb-1 last:border-none";
+                    let cmtAuthorName = userRole === 'teacher' ? cmt.authorName : (cmt.role === 'teacher' ? '선생님' : '익명');
+                    cmtDiv.innerHTML = `<strong>${cmtAuthorName}:</strong> ${cmt.text}`;
+                    interactArea.appendChild(cmtDiv);
+                });
+            }
+
+            const formDiv = document.createElement('div');
+            formDiv.className = "flex gap-2 mt-2";
+
+            if (post.type === 'question' && userRole === 'teacher') {
+                formDiv.innerHTML = `
+                    <input type="text" id="input-${postId}" placeholder="답변 내용을 작성하세요..." class="flex-1 text-xs p-2 border rounded-lg bg-white">
+                    <button onclick="submitTeacherReply('${postId}')" class="bg-emerald-600 text-white text-xs px-3 py-2 rounded-lg font-medium">답변</button>
+                `;
+            } else if (post.type === 'notice' || (post.type === 'question' && post.isReplied)) {
+                formDiv.innerHTML = `
+                    <input type="text" id="input-${postId}" placeholder="수업 댓글 추가..." class="flex-1 text-xs p-2 border rounded-lg bg-white">
+                    <button onclick="submitComment('${postId}')" class="bg-gray-600 text-white text-xs px-3 py-2 rounded-lg font-medium">등록</button>
+                `;
+            }
+            interactArea.appendChild(formDiv);
+        }
+
+        function submitTeacherReply(postId) {
+            const input = document.getElementById(`input-${postId}`);
+            if(!input.value.trim()) return;
+
+            db.collection("posts").doc(postId).update({
+                reply: input.value,
+                isReplied: true,
+                repliedBy: currentUser.uid
+            }).then(() => { input.value = ''; });
+        }
+
+        function submitComment(postId) {
+            const input = document.getElementById(`input-${postId}`);
+            if(!input.value.trim()) return;
+
+            const postRef = db.collection("posts").doc(postId);
+            postRef.get().then((docSnap) => {
+                const currentComments = docSnap.data().comments || [];
+                const newComment = {
+                    uid: currentUser.uid,
+                    authorName: userRole === 'teacher' ? currentUser.customDisplayName : currentUser.displayName,
+                    role: userRole,
+                    text: input.value,
+                    createdAt: Date.now()
+                };
+                postRef.update({
+                    comments: [...currentComments, newComment]
+                }).then(() => { input.value = ''; });
+            });
+        }
+
+        function openWriteModal() {
+            document.getElementById('modalTitle').innerText = currentTab === 'board' ? '새 질문 작성' : '새 공지 작성';
+            document.getElementById('writeModal').classList.remove('hidden');
+        }
+        function closeWriteModal() {
+            document.getElementById('writeModal').classList.add('hidden');
+            document.getElementById('postForm').reset();
+        }
+
+        // 인라인 전송 에러 원천 차단 구조 변경
+        function triggerFormSubmit(event) {
+            event.preventDefault();
+            const submitBtn = document.getElementById('submitFormBtn');
+            submitBtn.innerText = "업로드 중...";
+            submitBtn.disabled = true;
+
+            const title = document.getElementById('titleInput').value;
+            const content = document.getElementById('contentInput').value;
+            const fileInput = document.getElementById('fileInput');
+            
+            let imageUrl = "";
+
+            if(fileInput.files.length > 0) {
+                const file = fileInput.files[0];
+                const formData = new FormData();
+                formData.append("image", file);
+
+                fetch("https://api.imgbb.com/1/upload?key=6f108d9bdf11467be51ebff9574bf1db", {
+                    method: "POST",
+                    body: formData
+                })
+                .then(res => res.json())
+                .then(resData => {
+                    imageUrl = resData.data.url;
+                    savePostToFirestore(title, content, imageUrl, submitBtn);
+                })
+                .catch(err => {
+                    savePostToFirestore(title, content, "", submitBtn);
+                });
+            } else {
+                savePostToFirestore(title, content, "", submitBtn);
+            }
+        }
+
+        function savePostToFirestore(title, content, imageUrl, submitBtn) {
+            const postData = {
+                type: currentTab === 'board' ? 'question' : 'notice',
+                grade: selectedGrade,
+                subject: selectedSubject,
+                title: title,
+                content: content,
+                imageUrl: imageUrl,
+                uid: currentUser.uid,
+                authorName: userRole === 'teacher' ? currentUser.customDisplayName : currentUser.displayName,
+                isReplied: false,
+                comments: [],
+                createdAt: Date.now()
+            };
+
+            db.collection("posts").add(postData).then(() => {
+                submitBtn.innerText = "제출하기";
+                submitBtn.disabled = false;
+                closeWriteModal();
+            });
+        }
+    </script>
+</head>
+<body class="bg-gray-100 min-h-screen font-sans flex flex-col items-center">
+
+    <div id="loginScreen" class="screen flex flex-col items-center justify-center p-6 w-full min-h-screen bg-emerald-50">
+        <div class="max-w-md w-full bg-white rounded-3xl p-8 shadow-xl text-center space-y-6">
+            <h1 class="text-2xl font-black text-emerald-700 tracking-tight">🌱 배나무숲</h1>
+            <p class="text-xs text-gray-400 font-medium">익명 학업 질문 및 공지사항 허브 포털</p>
+            <div class="space-y-3 pt-4">
+                <button onclick="selectRole('student')" class="w-full py-4 bg-emerald-600 text-white rounded-xl font-bold shadow-md hover:bg-emerald-700 transition">시작하기 (학생)</button>
+                <button onclick="selectRole('teacher')" class="w-full py-4 bg-white border-2 border-emerald-600 text-emerald-700 rounded-xl font-bold hover:bg-emerald-50 transition">시작하기 (교직원)</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="gradeScreen" class="screen hidden w-full max-w-md p-6 pt-12 space-y-6 text-center">
+        <h2 class="text-xl font-bold text-gray-800 text-left">대상을 선택하세요.</h2>
+        <div class="grid grid-cols-1 gap-4">
+            <button onclick="selectGrade(1)" class="p-6 bg-white border rounded-2xl shadow-sm text-left hover:border-emerald-500 group"><b class="text-lg block group-hover:text-emerald-600">&lt; 1학년 &gt;</b><span class="text-xs text-gray-400">공통 교과 과정</span></button>
+            <button onclick="selectGrade(2)" class="p-6 bg-white border rounded-2xl shadow-sm text-left hover:border-emerald-500 group"><b class="text-lg block group-hover:text-emerald-600">&lt; 2학년 &gt;</b><span class="text-xs text-gray-400">선택형 교과 과정</span></button>
+            <button onclick="selectGrade(3)" class="p-6 bg-white border rounded-2xl shadow-sm text-left hover:border-emerald-500 group"><b class="text-lg block group-hover:text-emerald-600">&lt; 3학년 &gt;</b><span class="text-xs text-gray-400">심화 교과 과정</span></button>
+        </div>
+    </div>
+
+    <div id="subjectScreen" class="screen hidden w-full max-w-md p-6 pt-6 space-y-4 text-center">
+        <div class="flex items-center gap-2"><button onclick="goBack('gradeScreen')" class="text-gray-500 text-sm hover:underline">← 뒤로가기</button></div>
+        <h2 class="text-xl font-bold text-gray-800 text-left">과목을 선택하세요.</h2>
+        <div id="subjectList" class="grid grid-cols-1 gap-2 max-h-[70vh] overflow-y-auto pr-1"></div>
+    </div>
+
+    <div id="mainScreen" class="screen hidden w-full max-w-md min-h-screen bg-white shadow-md flex flex-col relative text-center">
+        <header class="p-4 border-b bg-white sticky top-0 z-10 flex justify-between items-center text-left">
+            <div>
+                <button onclick="goBack('subjectScreen')" class="text-xs text-gray-400 block hover:underline">← 뒤로가기</button>
+                <h3 id="currentSubjectTitle" class="font-bold text-lg text-emerald-800">과목</h3>
+            </div>
+        </header>
+        <nav class="flex border-b text-center text-sm font-medium bg-gray-50">
+            <button id="tab-board" onclick="switchTab('board')" class="tab-btn flex-1 py-3 border-b-2 border-transparent text-gray-500">게시판</button>
+            <button id="tab-notice" onclick="switchTab('notice')" class="tab-btn flex-1 py-3 border-b-2 border-transparent text-gray-500">공지</button>
+            <button id="tab-my" onclick="switchTab('my')" class="tab-btn flex-1 py-3 border-b-2 border-transparent text-gray-500">나의 방</button>
+        </nav>
+        <main id="postList" class="flex-1 p-4 space-y-4 overflow-y-auto bg-gray-50 pb-24"></main>
+        <button id="floatingWriteBtn" onclick="openWriteModal()" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 w-48 bg-emerald-600 text-white font-bold py-3 px-4 rounded-full shadow-lg hover:bg-emerald-700 transition z-20">+ 작성하기</button>
+    </div>
+
+    <div id="writeModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl w-full max-w-md p-6 space-y-4">
+            <h3 id="modalTitle" class="text-lg font-bold text-gray-900 text-left">새 글 작성</h3>
+            <form id="postForm" onsubmit="triggerFormSubmit(event)" class="space-y-3 text-left">
+                <div>
+                    <label class="block text-xs font-medium text-gray-500 mb-1">제목</label>
+                    <input type="text" id="titleInput" required class="w-full p-2.5 border rounded-lg text-sm" placeholder="제목을 입력하세요">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-500 mb-1">내용</label>
+                    <textarea id="contentInput" rows="5" required class="w-full p-2.5 border rounded-lg text-sm" placeholder="상세 내용을 적어주세요"></textarea>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-500 mb-1">사진 추가 (선택)</label>
+                    <input type="file" id="fileInput" accept="image/*" class="w-full text-xs text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100">
+                </div>
+                <div class="flex gap-2 pt-2">
+                    <button type="button" onclick="closeWriteModal()" class="flex-1 py-2.5 bg-gray-100 text-gray-700 rounded-lg text-sm font-medium">취소</button>
+                    <button type="submit" id="submitFormBtn" class="flex-1 py-2.5 bg-emerald-600 text-white rounded-lg text-sm font-medium shadow">제출하기</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</body>
+</html>
